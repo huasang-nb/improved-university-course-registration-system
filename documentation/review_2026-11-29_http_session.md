@@ -47,6 +47,12 @@ $ctest = "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\Co
 
 Release 的说明：`course_registration_business_rules`、`student_query_and_timetable` 两套历史用例直接写 `assert`，Release（NDEBUG）下断言被编译器整段去掉，继续打印“通过”就是假通过。现在两套在 `NDEBUG` 下打印说明并返回 77，`CMakeLists.txt` 登记 `SKIP_RETURN_CODE 77`，`ctest` 显示 **Skipped**；这两套的断言只在 Debug 里真正执行。所以 Release 的有效口径是 **17/17**，另外两套由 Debug 覆盖，不再把“19/19”当作 Release 的有效结果。
 
+这条 `SKIP_RETURN_CODE 77` 登记在 `CMakeLists.txt` 里是**无条件**的（在两套测试都
+`add_test` 之后、任何选项块之外），所以默认配置（不开公共会话、不加 libsodium）也一样：
+Debug 14/14 通过，Release 12/12 有效 + 2 Skipped。早先把它写在
+`if (COURSE_REGISTRATION_WITH_SESSION)` 里，导致默认配置的 Release 把两套测试判成失败，
+已修正并两种配置都实测过。
+
 编译警告只有既有的 `C4996 localtime`（`course_registration_business_rules.cpp:12`、
 `teacher_and_administration_services.cpp:468`）；`/W4` 下本模块无警告。
 

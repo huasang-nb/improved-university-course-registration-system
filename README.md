@@ -78,6 +78,13 @@ Debug 预期 19/19 通过；Release 预期 17/17，另外两套 `assert` 用例�
 写的，Release（`NDEBUG`）下断言会被编译掉。它们在 `NDEBUG` 下打印说明并返回 77，
 `CMakeLists.txt` 里登记了 `SKIP_RETURN_CODE 77`，所以 `ctest -C Release` 会把它们标成
 `Skipped` 而不是假的“通过”；这两套的检查只在 Debug 中真正执行。
+这段跳过登记在 `CMakeLists.txt` 里是**无条件**的（放在两套测试注册之后、任何选项块之外），
+所以默认配置（不开公共会话和 libsodium）同样生效：
+
+| 配置 | Debug | Release |
+| --- | --- | --- |
+| 默认（`COURSE_REGISTRATION_WITH_SESSION=OFF`，不加 libsodium） | 14/14 通过 | 12/12 有效 + 2 Skipped |
+| 会话（`..._WITH_SESSION=ON` 且 `..._USE_SODIUM=ON`） | 19/19 通过 | 17/17 有效 + 2 Skipped |
 HTTP 与页面：`http_teacher_admin`（274 项 handler 检查）、
 `http_team4_integration`（166 项真实会话端到端）、`web_text_regression`（18 项前端回归，
 需要 Node.js，未安装时不注册该项）。

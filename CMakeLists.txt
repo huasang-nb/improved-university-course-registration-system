@@ -71,6 +71,13 @@ target_link_libraries(student_query_and_timetable_tests
     PRIVATE student_query_and_timetable_services)
 add_test(NAME student_query_and_timetable COMMAND student_query_and_timetable_tests)
 
+# 这两套检查是用 assert 写的，Release（NDEBUG）下断言会被编译器整段去掉。
+# 为了不把“什么都没检查”算成通过，两套测试在 NDEBUG 下打印说明并返回 77；
+# 这里无条件登记 77 = Skipped。它必须在两套测试都 add_test 之后设置，
+# 而且不能放进任何选项块：不管有没有开公共会话，Release 都会返回 77。
+set_tests_properties(course_registration_business_rules student_query_and_timetable
+                     PROPERTIES SKIP_RETURN_CODE 77)
+
 if (MSVC)
     target_compile_options(student_query_and_timetable_services PRIVATE /W4)
 else()
@@ -481,10 +488,6 @@ if (COURSE_REGISTRATION_WITH_SESSION)
     add_test(NAME http_team4_integration COMMAND http_team4_integration_tests)
     set_tests_properties(http_team4_integration PROPERTIES TIMEOUT 120)
 
-# 这两套检查是用 assert 写的，Release（NDEBUG）下会被编译掉。测试自己返回 77
-# 表示“检查未生效”，这里登记为 Skipped，避免把假通过算进 Release 的有效结果。
-set_tests_properties(course_registration_business_rules student_query_and_timetable
-                     PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # 前端纯文本函数的回归测试：不需要浏览器，检查教室名转义与改密弹窗模板。
