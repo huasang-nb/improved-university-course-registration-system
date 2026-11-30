@@ -145,6 +145,13 @@ public:
         }
     }
 
+    // 整个正文必须是合法 JSON：parse_object 只看对象本身，
+    // 后面还跟着 trailing-invalid-text 时必须由这里拒绝。
+    bool at_end() {
+        skip_ws();
+        return pos_ == text_.size();
+    }
+
 private:
     const std::string& text_;
     size_t pos_ = 0;
@@ -329,6 +336,16 @@ bool get_int(const std::map<std::string, JsonValue>& object,
     }
     out = static_cast<int>(found->second.integer);
     return true;
+}
+
+// 统一校验请求正文：大小上限、对象语法、以及右大括号之后不允许再有内容。
+bool parse_body_object(const std::string& text,
+                       std::map<std::string, JsonValue>& out) {
+    if (text.size() > 64u * 1024u) {
+        return false;
+    }
+    JsonReader reader(text);
+    return reader.parse_object(out) && reader.at_end();
 }
 
 // ---------------------------------------------------------------------------
@@ -787,7 +804,7 @@ private:
                         std::map<std::string, JsonValue> body;
                         std::string current_password;
                         std::string new_password;
-                        if (!JsonReader(request.body).parse_object(body) ||
+                        if (!parse_body_object(request.body, body) ||
                             !get_string(body, "current_password",
                                         current_password) ||
                             !get_string(body, "new_password", new_password) ||
@@ -981,7 +998,7 @@ private:
                          }
                          std::map<std::string, JsonValue> body;
                          int class_id = 0;
-                         if (!JsonReader(request.body).parse_object(body) ||
+                         if (!parse_body_object(request.body, body) ||
                              !get_int(body, "teaching_class_id", class_id) ||
                              class_id <= 0) {
                              send_error(response, 400, "InvalidInput",
