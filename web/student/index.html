@@ -13,7 +13,8 @@
     <label>密码 <input id="password" type="password" autocomplete="current-password"></label>
     <button id="login-button">登录</button>
     <p id="login-error" class="error"></p>
-    <p class="hint">本机演示密码：Demo2026!</p>
+    <p id="login-notice" class="notice"></p>
+    <p class="hint">认证使用公共会话，请先为本机状态文件设置密码。</p>
   </section>
 
   <section id="app-view" class="hidden">
@@ -49,7 +50,8 @@
       <h2>修改密码</h2>
       <div class="row">
         <input id="current-password" type="password" placeholder="当前密码" autocomplete="current-password">
-        <input id="new-password" type="password" placeholder="新密码" autocomplete="new-password">
+        <input id="new-password" type="password" placeholder="新密码（至少 8 位，含大小写和数字）" autocomplete="new-password">
+        <input id="confirm-password" type="password" placeholder="确认新密码" autocomplete="new-password">
         <button id="change-password-button">修改密码</button>
       </div>
       <p id="password-message" class="error"></p>

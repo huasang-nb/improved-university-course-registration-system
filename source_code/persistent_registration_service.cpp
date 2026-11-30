@@ -60,6 +60,23 @@ OperationResult PersistentRegistrationService::execute(
     // 先复制全部数据，再在副本上执行选课或退课。
     // 这样可以保留其他学生的记录和管理员之前的修改，也方便在操作失败时丢弃副本。
     SystemContext staging = context_;
+
+    // 页面上的“可选课程”已经把停用教师的教学班过滤掉了，但学生仍可以直接
+    // POST teaching_class_id 绕过页面。这里在真正写选课记录之前再查一次教师
+    // 启停状态，失败时直接返回 InvalidInput，副本不会保存，数据保持不变。
+    // 退课不检查教师：教师后来被停用，学生仍必须能退掉已有的班。
+    if (enrolling) {
+        TeachingClass teaching_class{};
+        if (staging.find_teaching_class(teaching_class_id, teaching_class)) {
+            const Teacher* teacher = staging.find_teacher(teaching_class.teacher_id);
+            if (teacher == nullptr || !teacher->account_active) {
+                return {ResultCode::InvalidInput,
+                        "teaching class teacher account is inactive; "
+                        "enrollment is not allowed"};
+            }
+        }
+    }
+
     const OperationResult changed = enrolling
         ? staging.registration().enroll(user.user_id, teaching_class_id)
         : staging.registration().drop(user.user_id, teaching_class_id);

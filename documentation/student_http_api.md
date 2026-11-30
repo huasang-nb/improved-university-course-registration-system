@@ -1,49 +1,62 @@
 # 学生端 HTTP 接口与页面（Zhang Yikai）
 
-对应团队手册 `Team4_HTTP_Zhang_Yikai_操作手册`。本阶段接一条完整学生流程：
+本阶段把学生端 HTTP 服务接入公共会话（`header_files/session.hpp`），学生业务
+只保留课程、课表、选退课；登录、退出、当前用户和本人改密全部由公共认证提供。
 
 ```
-登录 → 课程搜索 / 详情 / 名额 → 课表 / 我的选课 → 选课 / 退课
+公共认证 / 会话 / CSRF
+  → 课程搜索 / 详情 / 名额 → 课表 / 我的选课 → 选课 / 退课
+  → 静态学生页面
 ```
-
-教师和管理员页面按手册顺序后续再接。
 
 ## 文件
 
 | 文件 | 作用 |
 |---|---|
-| `source_code/student_http_server.cpp` | 会话/CSRF/JSON 外壳 + 学生路由 + 静态页面挂载 |
-| `third_party/httplib.h` | cpp-httplib 单头文件（MIT，见 `third_party/httplib.LICENSE`） |
-| `web/index.html` | 跳转到学生页面 |
+| `source_code/student_http_routes.cpp` | 学生业务路由，统一使用 `require_session`、`require_csrf`、`with_business_lock` |
+| `header_files/student_http_routes.hpp` | `course_registration::http::register_student_routes` 声明 |
+| `source_code/student_http_server.cpp` | 命令行、加载状态、创建 `SessionRuntime`、注册公共认证 + 学生路由、静态页面 |
+| `source_code/session.cpp`、`header_files/session.hpp` | 公共会话、登录、退出、`PUT /api/auth/password` |
+| `third_party/nlohmann/nlohmann/json.hpp` | 严格 JSON 解析（对象、重复字段、未知字段、类型、上限） |
 | `web/student/index.html`、`app.js`、`style.css` | 学生页面 |
-| `run_student_http_api.ps1` | HTTP 冒烟检查（已接入 `build_and_test.ps1`） |
+| `run_student_http_api.ps1` | HTTP 冒烟脚本（真实密码登录、非法输入、改密撤销会话） |
+| `automated_tests/student_http_routes_tests.cpp` | 学生路由回归测试 |
+| `automated_tests/student_http_smoke_seed.cpp` | 冒烟脚本专用：给测试状态文件写真实 Argon2id 哈希 |
 
-> 公共骨架（会话、CSRF、JSON 外壳、静态页面）暂放在本文件，等 Yuhua 的
-> `http_application` 就位后替换 server 部分，学生路由与页面保持不变。
+学生服务不再注册任何 `/api/auth/*`，也不再保存会话表、业务锁或本地改密实现。
+`main` 的顺序固定为：加载状态 → 构造 `SessionRuntime` → `bind_session_runtime`
+→ `register_auth_routes` → `register_student_routes` → 挂载静态目录 → `listen`。
 
-## 运行
+## 构建与运行
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build_and_test.ps1
+# Debug 或 Release；两种配置都链接 Release 版 libsodium.dll
+.\build_and_test.ps1
+.\build_and_test.ps1 -Configuration Release
+
+# 准备一个独立状态文件并写入真实密码哈希（冒烟脚本内部也会这样做）
+.\build\student_http_smoke_seed.exe --state build\http_demo\state.json --password Demo2026!
 
 .\build\course_registration_http_server.exe `
     --state build\http_demo\state.json `
     --port 8080 `
-    --web-root web `
-    --demo-password Demo2026!
+    --web-root web
 ```
 
 浏览器打开 <http://127.0.0.1:8080/student/index.html>。
 
-- 演示账号：`S2023001`（仅未启用 libsodium、且显式传 `--demo-password Demo2026!` 时可用）
 - `--state` 必须显式指定，不会写默认 `data/state.json`；
-- 未启用 libsodium 时**必须显式传 `--demo-password`** 才允许本地演示，否则启动即拒绝；
-- 定义 `COURSE_REGISTRATION_USE_SODIUM` 后忽略演示密码，改为校验
-  `password_hash`；未设置密码、哈希损坏或密码错误一律拒绝登录。
+- 公共认证只校验状态文件里的 `password_hash`。`--demo-password` 参数仅为兼容旧
+  脚本保留，不再参与登录；
+- 未定义 `COURSE_REGISTRATION_USE_SODIUM` 的构建仍要求显式传
+  `--demo-password`（保留旧本地演示入口的确认行为），但登录仍然走公共认证；
+- 静态页面挂载失败（目录不存在或不可读）时服务器在 `listen` 之前退出，
+  与“端口没起来”分开报错。
 
 ## 接口
 
-所有响应统一为：
+除登录外，所有学生接口都先调用 `require_session`；写请求
+（`POST`、`DELETE`）再加 `require_csrf`。响应统一为：
 
 ```json
 { "code": "Success", "message": "...", "data": null }
@@ -53,51 +66,77 @@ powershell -ExecutionPolicy Bypass -File .\build_and_test.ps1
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/auth/login` | `{account_number, password}`；成功返回 `user` 与 `csrf_token`，并下发 `team4_session` Cookie |
-| GET | `/api/auth/me` | 当前学生与 `csrf_token` |
-| POST | `/api/auth/logout` | 需要 `X-CSRF-Token`；删除会话并清除 Cookie |
-| PUT | `/api/auth/password` | `{current_password, new_password}`；需要 CSRF；按会话账号改密 |
+| POST | `/api/auth/login` | 公共认证；同源 Origin/Referer；成功返回 `user`、`csrf_token` 并下发 Cookie |
+| GET | `/api/auth/me` | 公共认证；当前身份与 `csrf_token` |
+| POST | `/api/auth/logout` | 公共认证；需要 CSRF；删除会话并清 Cookie |
+| PUT | `/api/auth/password` | 公共认证；需要 CSRF；学生页面改密表单调用它 |
 | GET | `/api/courses?keyword=&course_code=&credits=&teacher_id=` | 课程搜索（空结果返回 `[]`） |
-| GET | `/api/courses/{id}` | 课程详情（含教学班） |
+| GET | `/api/courses/{id}` | 课程详情（含教学班、上课时间、地点、余量） |
 | GET | `/api/classes/{id}/seats` | 教学班容量、人数、余量 |
 | GET | `/api/me/timetable` | 当前学生课表 |
 | GET | `/api/me/enrollments` | `active`、`dropped`、`records` |
 | POST | `/api/me/enrollments` | `{teaching_class_id}`；需要 CSRF；成功 `data` 为 `null` |
 | DELETE | `/api/me/enrollments/{class_id}` | 需要 CSRF；内部保留 Dropped 历史 |
 
+### 请求校验
+
+- 请求体只接受 JSON 对象；正文上限 64 KiB；
+- 拒绝 trailing 内容、重复字段、未知字段、缺失字段和类型错误；
+- `teaching_class_id` 必须是正整数且不超过 `int` 范围；
+- `teacher_id`、`credits` 必须整段是数字，`100junk`、空串和溢出都拒绝；
+- 路径编号必须是完整正整数；`1junk`、`0`、超大数字都返回 400 JSON；
+- 以上非法输入一律 `400 InvalidInput`，且在任何业务写操作之前拒绝，
+  不会改动选课数据或状态文件。
+
 ### 状态码
 
 | HTTP | 场景 |
 |---|---|
 | 200 | 查询/修改成功，搜索为空也是 200 |
-| 400 | JSON 或参数非法 |
+| 400 | JSON、编号或查询参数非法；停用教师直接选课；改密输入非法 |
 | 401 | 未登录、密码错误、会话失效 |
 | 403 | 非学生角色、CSRF 校验失败 |
 | 404 | 课程、教学班或有效选课记录不存在 |
 | 409 | 重复选课、时间冲突、满班、学分超限、选课关闭 |
 | 500 | 文件保存失败或内部数据异常 |
 
-写操作（选课、退课、退出）必须带 `X-CSRF-Token`；浏览器页面从
-`/api/auth/me` 取到后放在请求头里。
+### 公共改密
 
-`PUT /api/auth/password` 复用 `password_service`：服务器按会话确定账号，
-校验当前密码后写入新的 Argon2id 哈希并保存；不接受前端指定其他账号。
-该接口需要 libsodium 构建，未启用时返回 501；当前密码错误返回 403。
-新密码规则由密码服务统一（目前只检查非空与长度上限）。
+`PUT /api/auth/password` 使用 `{current_password, new_password}`，由公共运行时
+完成当前密码校验、Argon2id 计算、保存和会话撤销：
 
-## 并发与数据
+- 新密码至少 8 位，只允许 33 至 126 的可见 ASCII，且必须同时包含大写、小写、
+  数字；空格、中文和中文标点都拒绝；
+- 失败时原密码、原会话和文件都保持不变；
+- 成功后返回 200，同时撤销该账号全部旧会话并清 Cookie；页面显示
+  “密码修改成功，请重新登录”后回登录页，不再请求 `/api/auth/me` 判断。
 
-- 进程内用一把 `std::mutex` 保护 `SystemContext` 的读写；
-- 选课/退课继续走 `PersistentRegistrationService`（副本执行、保存成功才发布）；
-- 同一个 JSON 文件只由本进程读写；多个进程同时写同一文件不在本阶段范围；
-- `password_hash` 只留在服务器内存/文件里，响应只返回角色、编号和账号。
+## 业务锁与数据
+
+- 公共运行时用同一把锁保护会话表和 `SystemContext` 读写；
+- 学生的查询和选退课都通过 `with_business_lock` 执行；
+- 选退课使用 `LockedServices::registration_service()`；查询在同一个锁内使用
+  `LockedServices::context()`，不把引用带出回调；
+- 选课继续走 `PersistentRegistrationService`（副本执行、保存成功才发布）；
+- 公共/学生代码不使用本地会话表或第二把业务锁。
+
+## 停用教师
+
+- “可选课程”列表已过滤停用教师的教学班；
+- `PersistentRegistrationService::enroll` 在写选课记录前再次检查教学班教师的
+  `account_active`，直接 POST 停用教师的班返回 `400 InvalidInput`，消息说明原因，
+  且不保存任何数据；
+- 已有选课、历史和课表保留；退课不受教师停用影响。
 
 ## 页面
 
 - 页面加载先请求 `/api/auth/me`；未登录显示登录表单；
 - 搜索、课表、我的选课都有空状态提示；
-- 已登录页面提供“修改密码”表单，调用 `PUT /api/auth/password`，成功后清空输入；
-- 选课/退课成功后重新查询余量、课表和状态；
+- 课程列表展示上课时间、地点（`details` 展开）；
+- 选课/退课成功或失败后，按当前搜索关键词重新拉课程列表，更新余量，再刷新
+  课表和我的选课；
+- 修改密码表单包含“确认新密码”；前端先检查必填、两次一致和新密码规则，
+  最终仍以服务器 200/错误为准；成功后回登录页；
 - 使用 `textContent` 显示课程名与错误信息，避免把返回文本当 HTML。
 
 ## 冒烟检查
@@ -106,6 +145,16 @@ powershell -ExecutionPolicy Bypass -File .\build_and_test.ps1
 powershell -ExecutionPolicy Bypass -File .\run_student_http_api.ps1
 ```
 
-覆盖：服务启动与静态页面、未登录 401、错误密码 401、登录成功、
-`/api/auth/me`、搜索命中/空结果、选课、课表、我的选课统计、重复选课 409、
-缺少 CSRF 403、退课、退课后课表为空与统计变化、退出后旧会话 401。
+脚本用 `-WorkingDirectory` 指向仓库根目录、`--web-root web` 相对路径启动服务器，
+并区分“服务未启动”和“静态页面挂载失败”。覆盖：服务启动与静态页面、未登录 401、
+错误密码 401、真实 `password_hash` 登录、`/api/auth/me`、搜索命中/空结果、
+上课时间地点、查询参数与路径编号非法 400、非法正文不改数据、选课、课表、
+我的选课统计、重复选课 409、缺少 CSRF 403、改密非法输入 400、改密成功、
+旧会话撤销、旧密码不能登录、新密码登录、退课、退课后课表与统计变化、退出后
+旧会话 401。
+
+## 测试边界
+
+`student_http_routes_tests` 还会验证停用教师直接选课被拒且状态文件不变、
+已有课表保留、退课仍可用。公共会话和改密的完整回归仍以
+`session_tests`（389 checks）为准。

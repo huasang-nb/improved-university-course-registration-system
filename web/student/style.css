@@ -101,6 +101,11 @@ header {
   min-height: 20px;
 }
 
+.notice {
+  color: #15803d;
+  min-height: 20px;
+}
+
 .hint {
   color: #6b7280;
   font-size: 13px;

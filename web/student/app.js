@@ -37,6 +37,17 @@ function postJson(path, payload) {
   });
 }
 
+function putJson(path, payload) {
+  return request(path, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': csrfToken,
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
 function deleteWithCsrf(path) {
   return request(path, {
     method: 'DELETE',
@@ -51,6 +62,18 @@ function line(text, className) {
     element.className = className;
   }
   return element;
+}
+
+function formatMinute(totalMinutes) {
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return String(hours).padStart(2, '0') + ':' + String(minutes).padStart(2, '0');
+}
+
+function formatMeeting(meeting) {
+  return '周' + meeting.day_of_week + ' ' +
+    formatMinute(meeting.start_minute) + '-' + formatMinute(meeting.end_minute) +
+    ' · ' + meeting.room;
 }
 
 function renderCourses(courses) {
@@ -76,6 +99,20 @@ function renderCourses(courses) {
       button.addEventListener('click', () => enroll(item.teaching_class_id));
       row.appendChild(button);
       container.appendChild(row);
+
+      // 上课时间和地点放在可展开区域，列表默认仍然紧凑；余量在选课失败后重查。
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = '上课时间与地点';
+      details.appendChild(summary);
+      if (item.meetings.length === 0) {
+        details.appendChild(line('未安排上课时间。', 'empty'));
+      } else {
+        for (const meeting of item.meetings) {
+          details.appendChild(line(formatMeeting(meeting), 'detail'));
+        }
+      }
+      container.appendChild(details);
     }
   }
 }
@@ -89,10 +126,8 @@ function renderTimetable(entries) {
   }
   for (const entry of entries) {
     container.appendChild(line(
-      '周' + entry.meeting.day_of_week + ' ' +
-      entry.meeting.start_minute + '-' + entry.meeting.end_minute + ' ' +
       entry.course_code + ' ' + entry.course_name + ' ' +
-      entry.meeting.room, 'detail'));
+      entry.teacher_name + ' / ' + formatMeeting(entry.meeting), 'detail'));
   }
 }
 
@@ -124,7 +159,9 @@ async function enroll(classId) {
   } catch (error) {
     showMessage('选课失败：' + error.message);
   }
+  // 选课成功或失败都按当前关键词重查课程，让余量及时更新；再刷新课表与状态。
   await refreshAll();
+  await loadCourses(false);
 }
 
 async function drop(classId) {
@@ -136,10 +173,13 @@ async function drop(classId) {
     showMessage('退课失败：' + error.message);
   }
   await refreshAll();
+  await loadCourses(false);
 }
 
-async function search() {
-  clearMessage();
+async function loadCourses(clearFirst) {
+  if (clearFirst) {
+    clearMessage();
+  }
   const keyword = $('keyword').value.trim();
   try {
     const courses = await request('/api/courses?keyword=' + encodeURIComponent(keyword));
@@ -148,6 +188,10 @@ async function search() {
     renderCourses([]);
     showMessage('查询失败：' + error.message);
   }
+}
+
+async function search() {
+  await loadCourses(true);
 }
 
 async function loadMe() {
@@ -169,8 +213,22 @@ async function refreshAll() {
   }
 }
 
+function showLogin(notice) {
+  csrfToken = '';
+  $('app-view').classList.add('hidden');
+  $('login-view').classList.remove('hidden');
+  $('courses').replaceChildren();
+  $('timetable').replaceChildren();
+  $('enrollments').replaceChildren();
+  clearMessage();
+  $('password-message').textContent = '';
+  $('login-error').textContent = '';
+  $('login-notice').textContent = notice || '';
+}
+
 async function login() {
   $('login-error').textContent = '';
+  $('login-notice').textContent = '';
   const account = $('account').value.trim();
   const password = $('password').value;
   if (!account || !password) {
@@ -183,6 +241,7 @@ async function login() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ account_number: account, password: password }),
     });
+    $('password').value = '';
     await loadMe();
     await search();
     await refreshAll();
@@ -200,41 +259,77 @@ async function logout() {
   } catch (error) {
     // 会话已失效时也回到登录页。
   }
-  csrfToken = '';
-  $('app-view').classList.add('hidden');
-  $('login-view').classList.remove('hidden');
-  $('courses').replaceChildren();
-  $('timetable').replaceChildren();
-  $('enrollments').replaceChildren();
-  clearMessage();
+  $('password').value = '';
+  showLogin('');
+}
+
+// 与服务器 validate_new_password 一致：至少 8 位，只允许 33..126 的可见 ASCII，
+// 且必须同时含大写、小写、数字。前端先提示，最终仍以服务器返回为准。
+function validateNewPassword(value) {
+  if (value.length < 8) {
+    return '新密码至少 8 位。';
+  }
+  let hasUpper = false;
+  let hasLower = false;
+  let hasDigit = false;
+  for (const character of value) {
+    const code = character.codePointAt(0);
+    if (code < 33 || code > 126) {
+      return '新密码只能使用英文大小写字母、数字和英文半角符号，不能有空格、中文或中文标点。';
+    }
+    if (character >= 'A' && character <= 'Z') hasUpper = true;
+    if (character >= 'a' && character <= 'z') hasLower = true;
+    if (character >= '0' && character <= '9') hasDigit = true;
+  }
+  if (!hasUpper || !hasLower || !hasDigit) {
+    return '新密码必须同时包含大写字母、小写字母和数字。';
+  }
+  return '';
 }
 
 async function changePassword() {
   $('password-message').textContent = '';
   const currentPassword = $('current-password').value;
   const newPassword = $('new-password').value;
-  if (!currentPassword || !newPassword) {
-    $('password-message').textContent = '请输入当前密码和新密码。';
+  const confirmation = $('confirm-password').value;
+  if (!currentPassword) {
+    $('password-message').textContent = '请输入当前密码。';
+    return;
+  }
+  if (!newPassword) {
+    $('password-message').textContent = '请输入新密码。';
+    return;
+  }
+  if (!confirmation) {
+    $('password-message').textContent = '请再次输入新密码。';
+    return;
+  }
+  if (newPassword !== confirmation) {
+    $('password-message').textContent = '两次输入的新密码不一致。';
+    return;
+  }
+  const policyError = validateNewPassword(newPassword);
+  if (policyError) {
+    $('password-message').textContent = policyError;
     return;
   }
   try {
-    await request('/api/auth/password', {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-CSRF-Token': csrfToken,
-      },
-      body: JSON.stringify({
-        current_password: currentPassword,
-        new_password: newPassword,
-      }),
+    await putJson('/api/auth/password', {
+      current_password: currentPassword,
+      new_password: newPassword,
     });
-    $('password-message').textContent = '密码修改成功。';
-    $('current-password').value = '';
-    $('new-password').value = '';
   } catch (error) {
     $('password-message').textContent = '修改失败：' + error.message;
+    return;
   }
+  // 服务器成功后已经撤销该账号全部会话并清除 Cookie；不再请求 /api/auth/me
+  // 判断结果，直接清空输入、显示提示并回登录页。
+  $('current-password').value = '';
+  $('new-password').value = '';
+  $('confirm-password').value = '';
+  $('password-message').textContent = '';
+  $('password').value = '';
+  showLogin('密码修改成功，请重新登录');
 }
 
 $('login-button').addEventListener('click', login);
