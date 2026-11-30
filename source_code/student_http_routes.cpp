@@ -200,7 +200,7 @@ json timetable_json(const std::vector<TimetableEntry>& entries) {
 }
 
 json enrollments_json(const std::vector<Enrollment>& records, int active,
-                      int dropped) {
+                      int dropped, long long credits, int credit_limit) {
     json list = json::array();
     for (const Enrollment& record : records) {
         list.push_back(json{
@@ -208,6 +208,7 @@ json enrollments_json(const std::vector<Enrollment>& records, int active,
             {"status", record.status == EnrollmentStatus::Active ? "active" : "dropped"}});
     }
     return json{{"active", active}, {"dropped", dropped},
+                {"credits", credits}, {"credit_limit", credit_limit},
                 {"records", std::move(list)}};
 }
 
@@ -365,20 +366,33 @@ void register_student_routes(httplib::Server& server) {
                 std::vector<Enrollment> records;
                 int active = 0;
                 int dropped = 0;
+                // 学分只累计 Active 记录；上限取当前实际配置，不写死。
+                long long credits = 0;
+                SystemContext& context = services.context();
                 // 只在锁内读取 context，不把引用或迭代器留到锁外。
-                for (const Enrollment& record : services.context().all_enrollments()) {
+                for (const Enrollment& record : context.all_enrollments()) {
                     if (record.student_id != actor.user_id) {
                         continue;
                     }
                     records.push_back(record);
                     if (record.status == EnrollmentStatus::Active) {
                         ++active;
+                        TeachingClass teaching_class{};
+                        if (context.find_teaching_class(
+                                record.teaching_class_id, teaching_class)) {
+                            Course course{};
+                            if (context.find_course(teaching_class.course_id,
+                                                    course)) {
+                                credits += course.credits;
+                            }
+                        }
                     } else {
                         ++dropped;
                     }
                 }
                 business = {ResultCode::Success, "ok"};
-                data = enrollments_json(records, active, dropped);
+                data = enrollments_json(records, active, dropped, credits,
+                                        context.rule().maximum_credits);
             });
         if (checked.code != ResultCode::Success) {
             write_result(response, checked, ResultSource::Permission);

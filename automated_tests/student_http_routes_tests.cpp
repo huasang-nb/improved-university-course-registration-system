@@ -336,8 +336,26 @@ void test_enroll_drop_and_inactive_teacher(Fixture& fixture) {
     const auto kept_mine =
         fixture.client->Get("/api/me/enrollments", alice.headers());
     expect(kept_mine, 200, "Success");
-    require(json::parse(kept_mine->body).at("data").at("active") == 1,
+    const json kept_data = json::parse(kept_mine->body).at("data");
+    require(kept_data.at("active") == 1,
             "existing enrollment was removed after teacher deactivation");
+    // 学分只按 Active 记录累计，上限来自当前规则配置而不是写死。
+    require(kept_data.at("credits") == 3,
+            "active enrollment credits were not summed from the catalog");
+    require(kept_data.at("credit_limit") ==
+                fixture.context.rule().maximum_credits,
+            "credit limit does not match the configured rule");
+    // 换一个上限，接口应返回新配置。
+    RegistrationRule custom_rule = fixture.context.rule();
+    custom_rule.maximum_credits = 8;
+    fixture.context.apply_rule_change(custom_rule);
+    const auto custom_limit =
+        fixture.client->Get("/api/me/enrollments", alice.headers());
+    expect(custom_limit, 200, "Success");
+    require(json::parse(custom_limit->body).at("data").at("credit_limit") == 8,
+            "custom credit limit was not returned");
+    custom_rule.maximum_credits = 18;
+    fixture.context.apply_rule_change(custom_rule);
 
     // 退课不受教师停用影响，退课后保留 Dropped 历史。
     expect(fixture.client->Delete("/api/me/enrollments/10", alice.headers(true)),
@@ -350,6 +368,8 @@ void test_enroll_drop_and_inactive_teacher(Fixture& fixture) {
     require(json::parse(after_drop->body).at("data").at("active") == 0 &&
                 json::parse(after_drop->body).at("data").at("dropped") == 1,
             "drop did not keep history as dropped");
+    require(json::parse(after_drop->body).at("data").at("credits") == 0,
+            "dropped history was counted into active credits");
 
     // 退课后重新直接提交停用教师的班仍然拒绝。
     expect(fixture.post_enroll(alice, R"({"teaching_class_id":10})"),

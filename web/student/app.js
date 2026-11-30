@@ -1,6 +1,8 @@
 'use strict';
 
 let csrfToken = '';
+let loggedIn = false;
+let sessionExpired = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -13,6 +15,10 @@ function clearMessage() {
 }
 
 async function request(path, options) {
+  // 会话已经失效时不再发后续请求，避免刷新其他接口把提示覆盖掉。
+  if (sessionExpired && !path.startsWith('/api/auth/login')) {
+    throw new Error('登录已失效，请重新登录。');
+  }
   const response = await fetch(path, Object.assign({ credentials: 'same-origin' }, options));
   let body = null;
   try {
@@ -20,10 +26,23 @@ async function request(path, options) {
   } catch (error) {
     body = { code: 'InvalidInput', message: '响应不是 JSON' };
   }
+  // 只有“已登录请求收到 401 AuthenticationRequired”才算会话失效；
+  // 登录表单的密码错误、403、409、500 都按普通错误处理。
+  if (response.status === 401 && body && body.code === 'AuthenticationRequired' &&
+      loggedIn && !path.startsWith('/api/auth/login')) {
+    handleSessionExpired();
+    throw new Error('登录已失效，请重新登录。');
+  }
   if (!response.ok || body.code !== 'Success') {
     throw new Error(body.message || ('HTTP ' + response.status));
   }
   return body.data;
+}
+
+function handleSessionExpired() {
+  sessionExpired = true;
+  loggedIn = false;
+  showLogin('登录已失效，请重新登录。');
 }
 
 function postJson(path, payload) {
@@ -135,7 +154,8 @@ function renderEnrollments(data) {
   const container = $('enrollments');
   container.replaceChildren();
   container.appendChild(line(
-    '有效 ' + data.active + ' 门，已退 ' + data.dropped + ' 门。', 'detail'));
+    '有效 ' + data.active + ' 门，已退 ' + data.dropped + ' 门；已选 ' +
+    data.credits + ' / ' + data.credit_limit + ' 学分。', 'detail'));
   for (const record of data.records) {
     const row = document.createElement('div');
     row.className = 'row';
@@ -198,6 +218,8 @@ async function loadMe() {
   const me = await request('/api/auth/me');
   csrfToken = me.csrf_token;
   $('who').textContent = me.user.account_number + '（' + me.user.role + '）';
+  loggedIn = true;
+  sessionExpired = false;
   $('login-view').classList.add('hidden');
   $('app-view').classList.remove('hidden');
 }
@@ -209,12 +231,16 @@ async function refreshAll() {
     const enrollments = await request('/api/me/enrollments');
     renderEnrollments(enrollments);
   } catch (error) {
+    if (sessionExpired) {
+      return;
+    }
     showMessage('刷新失败：' + error.message);
   }
 }
 
 function showLogin(notice) {
   csrfToken = '';
+  loggedIn = false;
   $('app-view').classList.add('hidden');
   $('login-view').classList.remove('hidden');
   $('courses').replaceChildren();

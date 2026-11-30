@@ -187,6 +187,8 @@ try {
     $headers = @{ 'X-CSRF-Token' = $csrf }
     # 非法 JSON 不能改动数据：先记录当前 active 数，发几个错误正文再核对。
     $before = Invoke-RestMethod "$base/api/me/enrollments" -WebSession $session
+    Check ($before.data.credits -eq 0 -and $before.data.credit_limit -ge 1) `
+        '空课表学分 0，上限来自实际配置'
     foreach ($body in @(
         '{"teaching_class_id":10} trailing',
         '{"teaching_class_id":10,"teaching_class_id":11}',
@@ -200,7 +202,8 @@ try {
         } 400) "非法正文被拒绝：$body"
     }
     $afterInvalid = Invoke-RestMethod "$base/api/me/enrollments" -WebSession $session
-    Check ($afterInvalid.data.active -eq $before.data.active) `
+    Check ($afterInvalid.data.active -eq $before.data.active -and
+           $afterInvalid.data.credits -eq $before.data.credits) `
         '非法正文没有改动选课数据'
 
     $enrolled = Invoke-RestMethod "$base/api/me/enrollments" -Method Post `
@@ -215,6 +218,9 @@ try {
     $mine = Invoke-RestMethod "$base/api/me/enrollments" -WebSession $session
     Check ($mine.data.active -eq 1 -and $mine.data.dropped -eq 0) `
         '我的选课统计为 active 1 / dropped 0'
+    Check ($mine.data.credits -eq 3 -and
+           $mine.data.credit_limit -eq $before.data.credit_limit) `
+        "选课后学分为 3 / 上限 $($before.data.credit_limit)"
 
     Check (Expect-HttpError {
         Invoke-RestMethod "$base/api/me/enrollments" -Method Post -WebSession $session `
@@ -280,6 +286,9 @@ try {
     $mineAfter = Invoke-RestMethod "$base/api/me/enrollments" -WebSession $newSession
     Check ($mineAfter.data.active -eq 0 -and $mineAfter.data.dropped -eq 1) `
         '退课后统计为 active 0 / dropped 1'
+    Check ($mineAfter.data.credits -eq 0 -and
+           $mineAfter.data.credit_limit -eq $before.data.credit_limit) `
+        '退课后 Active 学分为 0，Dropped 不计入'
 
     $page = Invoke-WebRequest "$base/student/index.html" -UseBasicParsing
     Check ($page.StatusCode -eq 200 -and $page.Content.Contains('学生登录')) `
@@ -294,6 +303,50 @@ try {
 } finally {
     if ($server -and -not $server.HasExited) {
         Stop-Process -Id $server.Id -Force
+    }
+}
+
+# 3. --host localhost 时，登录来源必须和 --allowed-origin 一致：
+#    监听地址决定绑定哪个网卡，页面来源决定 Origin 校验，两者不能混为一谈。
+$originPort = $port + 1
+$originBase = "http://localhost:$originPort"
+$originState = Join-Path $dir 'state-origin.json'
+& $SeedExePath --state $originState --password $password | Out-Null
+$originServer = Start-Process -FilePath $ExePath -WorkingDirectory $root -WindowStyle Hidden -PassThru `
+    -RedirectStandardOutput (Join-Path $dir 'origin.out.log') `
+    -RedirectStandardError (Join-Path $dir 'origin.err.log') `
+    -ArgumentList @('--state', $originState, '--port', "$originPort",
+                    '--web-root', $WebRoot, '--host', 'localhost',
+                    '--allowed-origin', $originBase)
+try {
+    $originUp = $false
+    for ($i = 0; $i -lt 60; $i++) {
+        if ($originServer.HasExited) {
+            break
+        }
+        if ((Get-HttpStatus "$originBase/api/auth/me") -gt 0) {
+            $originUp = $true
+            break
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    Check $originUp '--host localhost 服务已启动'
+    if ($originUp) {
+        $matching = Invoke-RestMethod "$originBase/api/auth/login" -Method Post `
+            -ContentType 'application/json' -Headers @{ 'Origin' = $originBase } `
+            -Body (ConvertTo-Json @{ account_number = 'S2023001'; password = $password } -Compress)
+        Check ($matching.code -eq 'Success') '匹配 allowed-origin 的 localhost 登录成功'
+
+        Check (Expect-HttpError {
+            Invoke-RestMethod "$originBase/api/auth/login" -Method Post `
+                -ContentType 'application/json' `
+                -Headers @{ 'Origin' = "http://127.0.0.1:$originPort" } `
+                -Body (ConvertTo-Json @{ account_number = 'S2023001'; password = $password } -Compress)
+        } 403) '错误来源仍被拒绝'
+    }
+} finally {
+    if ($originServer -and -not $originServer.HasExited) {
+        Stop-Process -Id $originServer.Id -Force
     }
 }
 

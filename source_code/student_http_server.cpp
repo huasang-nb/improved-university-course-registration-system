@@ -22,8 +22,10 @@ namespace {
 void usage() {
     std::cerr << "用法：course_registration_http_server --state PATH "
                  "[--host 127.0.0.1] [--port 8080] [--web-root ./web] "
-                 "[--demo-password PASSWORD]\n"
+                 "[--demo-password PASSWORD] [--allowed-origin URL]\n"
                  "  --state 必须显式指定，服务器不会写入默认 data/state.json。\n"
+                 "  --allowed-origin 是浏览器页面来源，默认 http://127.0.0.1:端口；\n"
+                 "  用 --host localhost 或 0.0.0.0 访问时，请显式设置成实际页面地址。\n"
                  "  认证使用公共会话和状态文件里的 password_hash；--demo-password "
                  "仅为兼容旧脚本保留。\n"
                  "  未启用 COURSE_REGISTRATION_USE_SODIUM 的构建仍要求显式传 "
@@ -73,6 +75,7 @@ int main(int argc, char** argv) {
     std::string state_path;
     std::string web_root = "web";
     std::string demo_password;
+    std::string allowed_origin;
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
         if (argument == "--state" && i + 1 < argc) {
@@ -88,6 +91,8 @@ int main(int argc, char** argv) {
             web_root = argv[++i];
         } else if (argument == "--demo-password" && i + 1 < argc) {
             demo_password = argv[++i];
+        } else if (argument == "--allowed-origin" && i + 1 < argc) {
+            allowed_origin = argv[++i];
         } else {
             usage();
             return 2;
@@ -96,6 +101,11 @@ int main(int argc, char** argv) {
     if (state_path.empty() || port <= 0 || port > 65535) {
         usage();
         return 2;
+    }
+    if (allowed_origin.empty()) {
+        // 监听地址和页面来源是两件事：--host 只决定绑定哪个网卡，
+        // 默认仍按本机 127.0.0.1 + 端口校验登录来源。
+        allowed_origin = "http://127.0.0.1:" + std::to_string(port);
     }
 
 #ifndef COURSE_REGISTRATION_USE_SODIUM
@@ -120,7 +130,7 @@ int main(int argc, char** argv) {
 
     try {
         SessionOptions session_options;
-        session_options.allowed_origin = "http://127.0.0.1:" + std::to_string(port);
+        session_options.allowed_origin = allowed_origin;
         // runtime 必须比 context 后构造、先析构；两者都在 main 的栈上。
         SessionRuntime runtime(context, storage, session_options);
         bind_session_runtime(runtime);
@@ -135,6 +145,7 @@ int main(int argc, char** argv) {
         }
 
         std::cout << "HTTP 服务监听 http://" << host << ":" << port << "\n";
+        std::cout << "允许的页面来源：" << allowed_origin << "\n";
         std::cout << "数据文件：" << state_path << "\n";
         std::cout << "静态页面：" << web_root << "\n";
         if (!demo_password.empty()) {

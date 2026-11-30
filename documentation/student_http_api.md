@@ -40,12 +40,16 @@
 .\build\course_registration_http_server.exe `
     --state build\http_demo\state.json `
     --port 8080 `
-    --web-root web
+    --web-root web `
+    --allowed-origin http://127.0.0.1:8080
 ```
 
 浏览器打开 <http://127.0.0.1:8080/student/index.html>。
 
 - `--state` 必须显式指定，不会写默认 `data/state.json`；
+- `--allowed-origin` 是浏览器页面来源，决定登录时的 Origin 校验；默认
+  `http://127.0.0.1:端口`。用 `--host localhost` 或 `0.0.0.0` 访问时，要显式设成
+  实际页面地址（例如 `http://localhost:8080`），不能把监听地址直接当页面来源；
 - 公共认证只校验状态文件里的 `password_hash`。`--demo-password` 参数仅为兼容旧
   脚本保留，不再参与登录；
 - 未定义 `COURSE_REGISTRATION_USE_SODIUM` 的构建仍要求显式传
@@ -74,9 +78,13 @@
 | GET | `/api/courses/{id}` | 课程详情（含教学班、上课时间、地点、余量） |
 | GET | `/api/classes/{id}/seats` | 教学班容量、人数、余量 |
 | GET | `/api/me/timetable` | 当前学生课表 |
-| GET | `/api/me/enrollments` | `active`、`dropped`、`records` |
+| GET | `/api/me/enrollments` | `active`、`dropped`、`credits`、`credit_limit`、`records` |
 | POST | `/api/me/enrollments` | `{teaching_class_id}`；需要 CSRF；成功 `data` 为 `null` |
 | DELETE | `/api/me/enrollments/{class_id}` | 需要 CSRF；内部保留 Dropped 历史 |
+
+`credits` 只累计当前学生 **Active** 记录对应课程的学分，Dropped 历史不计入；
+`credit_limit` 读取实际配置的 `RegistrationRule::maximum_credits`，不写死。
+登录、重新打开页面、选课、退课和手动刷新都会重新计算。
 
 ### 请求校验
 
@@ -137,7 +145,9 @@
   课表和我的选课；
 - 修改密码表单包含“确认新密码”；前端先检查必填、两次一致和新密码规则，
   最终仍以服务器 200/错误为准；成功后回登录页；
-- 使用 `textContent` 显示课程名与错误信息，避免把返回文本当 HTML。
+- 使用 `textContent` 显示课程名与错误信息，避免把返回文本当 HTML；
+- 已登录请求收到 `401 AuthenticationRequired` 时，清理 CSRF、隐藏学生区、显示
+  登录表单并提示“登录已失效，请重新登录”；403/409/500 仍按普通业务错误处理。
 
 ## 冒烟检查
 
