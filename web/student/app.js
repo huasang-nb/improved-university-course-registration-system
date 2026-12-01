@@ -267,6 +267,10 @@ async function login() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ account_number: account, password: password }),
     });
+    // 登录接口真正成功后，先解除旧的会话失效标记；否则紧接着的
+    // /api/auth/me 会被 request() 的 sessionExpired 守卫直接拒绝，
+    // 页面会一直停在“登录已失效”。密码错误时不会走到这里。
+    sessionExpired = false;
     $('password').value = '';
     await loadMe();
     await search();

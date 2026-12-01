@@ -294,6 +294,17 @@ try {
     Check ($page.StatusCode -eq 200 -and $page.Content.Contains('学生登录')) `
         '学生页面可访问'
 
+    # 页面回归的静态守卫：登录成功后必须先清除 sessionExpired，再请求
+    # /api/auth/me；顺序反了会重现“登录 200 但页面仍停在失效提示”的问题。
+    $appJs = [IO.File]::ReadAllText((Join-Path $root 'web\student\app.js'),
+                                     [Text.UTF8Encoding]::new($false))
+    $loginAt = $appJs.IndexOf("await request('/api/auth/login'")
+    $clearAt = $appJs.IndexOf('sessionExpired = false;', $loginAt)
+    $loadMeAt = $appJs.IndexOf('await loadMe();', $loginAt)
+    Check ($loginAt -ge 0 -and $clearAt -gt $loginAt -and
+           $loadMeAt -gt $clearAt) `
+        '登录成功后先清除会话失效标记，再查询当前身份'
+
     $logout = Invoke-RestMethod "$base/api/auth/logout" -Method Post `
         -WebSession $newSession -Headers $newHeaders
     Check ($logout.code -eq 'Success') '退出登录成功'
