@@ -182,7 +182,8 @@ add_test(NAME shared_persistence_acceptance COMMAND shared_persistence_acceptanc
 add_library(student_interface
     source_code/student_interface.cpp)
 target_link_libraries(student_interface
-    PUBLIC persistent_registration_service student_query_and_timetable_services)
+    PUBLIC persistent_registration_service student_query_and_timetable_services
+           login_service)
 target_include_directories(student_interface PUBLIC header_files)
 if(MSVC)
     target_compile_options(student_interface PRIVATE /W4)
@@ -198,6 +199,22 @@ add_executable(student_interface_tests
     automated_tests/student_interface_tests.cpp)
 target_link_libraries(student_interface_tests PRIVATE student_interface)
 add_test(NAME student_interface COMMAND student_interface_tests)
+
+# Zhang Yikai：第 4 周空结果、空课表与存储一致性测试。
+add_executable(student_empty_and_storage_tests
+    automated_tests/student_empty_and_storage_tests.cpp)
+target_link_libraries(student_empty_and_storage_tests PRIVATE student_interface)
+add_test(NAME student_empty_and_storage
+         COMMAND student_empty_and_storage_tests)
+
+# Zhang Yikai：第 5 周学生流程集成演示（统一认证 + 选退课 + 持久化）。
+add_executable(student_flow_demonstration
+    source_code/student_flow_demonstration.cpp)
+target_link_libraries(student_flow_demonstration PRIVATE student_interface)
+
+# Zhang Yikai：学生端 HTTP 服务（cpp-httplib + JSON 接口 + 静态页面）。
+# 认证统一使用公共 SessionRuntime，因此目标在 COURSE_REGISTRATION_WITH_SESSION
+# 打开时定义（见文件末尾）；关闭会话时不构建这个服务器，避免退回自建会话。
 
 # ---------------------------------------------------------------------------
 # [Zhu Ziliang 追加] 可选依赖：libsodium（Argon2id 密码哈希），默认关闭。
@@ -317,6 +334,9 @@ if (COURSE_REGISTRATION_USE_SODIUM)
         INTERFACE_INCLUDE_DIRECTORIES "${SODIUM_ROOT}/include")
     set(COURSE_REGISTRATION_SODIUM_TARGET sodium::sodium)
 
+    # 学生 HTTP 服务开启 libsodium 时使用真实密码校验；目标的完整定义见
+    # COURSE_REGISTRATION_WITH_SESSION 块（它依赖公共会话）。
+
     # ---- 配置期实际链接（Debug 与 Release 各一次）----
     file(WRITE "${CMAKE_BINARY_DIR}/sodium_probe.cpp"
          "#include <sodium.h>\nint main() { return sodium_init() < 0 ? 1 : 0; }\n")
@@ -350,11 +370,20 @@ if (COURSE_REGISTRATION_USE_SODIUM)
     course_registration_link_sodium(password_setup)
     add_test(NAME password_setup_help COMMAND password_setup --help)
 
+    # 学生 HTTP 冒烟脚本的非交互密码准备工具：只给测试状态文件写真实哈希，
+    # 不进入服务器启动路径，也不替代正式的本机密码设置流程。
+    add_executable(student_http_smoke_seed
+        automated_tests/student_http_smoke_seed.cpp)
+    target_link_libraries(student_http_smoke_seed PRIVATE password_service)
+    course_registration_link_sodium(student_http_smoke_seed)
+
     add_executable(password_service_tests automated_tests/password_service_tests.cpp)
     target_link_libraries(password_service_tests
         PRIVATE password_service persistent_registration_service)
     course_registration_link_sodium(password_service_tests)
     add_test(NAME password_service COMMAND password_service_tests)
+
+    # 学生 HTTP 服务通过 session_service 间接使用 password_service，不在这里重复链接。
 
     message(STATUS
         "libsodium: 官方动态包 x64/v143/dynamic（Debug/Release 文件齐全，链接检查通过）")
@@ -385,6 +414,35 @@ if (COURSE_REGISTRATION_WITH_SESSION)
     course_registration_link_sodium(session_tests)
     add_test(NAME session COMMAND session_tests)
     set_tests_properties(session PROPERTIES TIMEOUT 45)
+
+    # Zhang Yikai：学生业务路由只依赖公共会话，不再注册 /api/auth/*。
+    add_library(student_http_routes source_code/student_http_routes.cpp)
+    target_link_libraries(student_http_routes PUBLIC session_service
+        student_query_and_timetable_services)
+    target_include_directories(student_http_routes PUBLIC header_files)
+    if (MSVC)
+        target_compile_options(student_http_routes PRIVATE /W4)
+    else()
+        target_compile_options(student_http_routes PRIVATE -Wall -Wextra)
+    endif()
+
+    add_executable(course_registration_http_server
+        source_code/student_http_server.cpp)
+    target_link_libraries(course_registration_http_server
+        PRIVATE student_http_routes)
+    target_compile_definitions(course_registration_http_server
+        PRIVATE COURSE_REGISTRATION_USE_SODIUM)
+    if (WIN32)
+        target_link_libraries(course_registration_http_server PRIVATE ws2_32)
+    endif()
+    course_registration_link_sodium(course_registration_http_server)
+
+    add_executable(student_http_routes_tests
+        automated_tests/student_http_routes_tests.cpp)
+    target_link_libraries(student_http_routes_tests PRIVATE student_http_routes)
+    course_registration_link_sodium(student_http_routes_tests)
+    add_test(NAME student_http_routes COMMAND student_http_routes_tests)
+    set_tests_properties(student_http_routes PROPERTIES TIMEOUT 60)
 
     # 将来合入 Zhu 的适配器后，让它使用同一个公共实现，而不是另建会话对象。
     if (TARGET http_teacher_admin_session_routes)

@@ -146,12 +146,20 @@ bool read_body(const httplib::Request& request, httplib::Response& response,
     }
     bool duplicate_key = false;
     std::set<std::string> keys;
-    body = json::parse(request.body, [&](int, json::parse_event_t event, json& value) {
-        if (event == json::parse_event_t::key && !keys.insert(value.get<std::string>()).second) {
-            duplicate_key = true;
-        }
-        return true;
-    }, false);
+    try {
+        // 语法错误、trailing 内容或超出数字范围都会抛异常；必须转成 400，
+        // 不能让它落到公共异常处理变成 500。
+        body = json::parse(request.body, [&](int, json::parse_event_t event, json& value) {
+            if (event == json::parse_event_t::key && !keys.insert(value.get<std::string>()).second) {
+                duplicate_key = true;
+            }
+            return true;
+        }, false);
+    } catch (const std::exception&) {
+        write_result(response, {ResultCode::InvalidInput, "request body must be a valid JSON object"},
+                     ResultSource::Business);
+        return false;
+    }
     if (duplicate_key || !body.is_object() || body.size() != 2 ||
         !body.contains(first) || !body[first].is_string() ||
         !body.contains(second) || !body[second].is_string()) {
