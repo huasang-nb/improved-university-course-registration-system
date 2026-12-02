@@ -1,65 +1,71 @@
-# Improved University Course Registration System
+# Team 4 大学选课系统
 
-## 改进型大学选课系统 · Team 4
+2026-12-02 阶段整合候选，分支 `integration/team4-http-20261202`。当前仍在本地审查，未推送，也未合入个人或组织 main。
 
-2026-11-19 持久化阶段整合候选版本。已整合三人的 C++17 业务模块、JSON 整库快照、选退课及管理员修改的持久化入口。最终浏览器页面、真实密码登录与会话、Web 并发协调仍待完成。
+## 本次整合
 
-## 成员与接入版本
+| 成员 | 本次接入提交 | 主要内容 |
+|---|---|---|
+| Zhang Yuhua | `c7c5080` | 选退课公共服务、密码与会话、保存失败处理 |
+| Zhang Yikai | `2b566c1` | 学生查询、选退课 HTTP、学生页面、共享持久化 |
+| Zhu Ziliang | `3b24ff4` | 教师和管理员业务、HTTP、页面及失败路径回归 |
 
-| 成员 | 本次成果 | 原始提交 |
-| --- | --- | --- |
-| Zhang Yuhua | 选退课持久化、学生身份检查、选课学分溢出修复、验收与整合 | `18b44c1`，含 `bf689e8` 验收 |
-| Zhang Yikai | 课程查询、课表、共享 JSON 保存、恢复与完整性校验 | `88f8d99` 及此前查询提交 |
-| Zhu Ziliang | 管理员修复、课程与首班原子创建、管理员持久化入口、CMake 配置 | `fb41e2f`，含 `9d1c07c`、`d59c475` 及此前修复 |
+采用合并提交保留三人的历史。学生、教师、管理员现在共用一个 `http_team4_web_server`、一个 `SessionRuntime` 和一个 `SystemContext`，通过同一登录页自动识别身份。旧 README 的阶段记录保留在 [历史说明](documentation/README_before_integration_20261202.md)，其中旧测试数和“待接入”状态不代表当前版本。
 
-采用合并提交保留各人原始历史。第一周说明保存在 [历史 README](documentation/week1_integration_README_2026-11-06.md)，其中状态与测试数属于 11 月 6 日。
+## 构建与运行
 
-## 共享状态与入口
-
-三端共用一个 `SystemContext`。人数、余量和课表从 Active 记录派生，Dropped 历史保留。
-
-- 学生修改调用 `PersistentRegistrationService::enroll/drop`。
-- 管理员修改调用 `PersistentAdministratorService`；新课程使用 `create_course_with_teaching_class`。
-- 查询继续使用 `StudentQueryService`、`TeacherService` 读取同一上下文。
-- 修改请求先检查当前身份，在副本执行业务，保存成功后发布；失败不发布副本。
-- 身份必须由后续可信登录会话提供；演示中的 UserIdentity 不构成真实认证。
-- 保存与恢复使用 Kai 的 `initialize_storage/load_state/save_state/restore_state`，默认 `data/state.json`。
-- 登录账号跨角色查重，统一去首尾空白并转小写；没有增加内部数字 ID 跨角色唯一要求。
-
-## 构建与验收
-
-Windows PowerShell 中运行：
+已验证环境：Windows x64、MSVC 2022、CMake、Node.js，以及 libsodium 1.0.20 官方动态包。Node.js 用于两项页面脚本回归；缺少它时 CMake 不注册这两项，不能沿用下表的总数。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\run_registration_storage_acceptance.ps1
-powershell -ExecutionPolicy Bypass -File .\run_registration_storage_acceptance.ps1 -Configuration Release
+# 完整构建和测试。SodiumRoot 指向包含 x64/Debug/v143/dynamic 的目录。
+.\build_and_test.ps1 -SodiumRoot C:\path\to\libsodium
+.\build_and_test.ps1 -Configuration Release -SodiumRoot C:\path\to\libsodium
+
+# 不启用密码与会话时，仍可验证基础业务与持久化。
+.\build_and_test.ps1 -WithoutSession
+
+# 使用已构建的 Debug 程序启动一份新的本机演示。
+.\start_team4_demo.ps1
 ```
 
-脚本查找 PATH 或 Visual Studio 安装中的 CMake，产物位于 `build/storage`。本次使用 Visual Studio 2022 / MSVC 19.42，Debug 9/9 套、Release 7/7 套通过。Release 排除两个依赖 assert 的旧测试，这两套以 Debug 结果为准。GCC 9+ 为现有文档支持范围，本轮未实测；本机 MinGW 8.1 不支持持久化目标。
+演示默认地址为 `http://127.0.0.1:18080/login.html`。学生 `S2023001` / `S2023002`，教师 `T2015007`，管理员 `A2020001`；演示密码均为 `Demo2026!`。这些都是虚构数据。每次启动创建独立的 `build/demo-*` 目录，脚本输出进程号、停止命令和数据位置。端口占用时先结束已有演示，或通过 `-Port` 换端口。
 
-| 测试 | 本轮结果 |
-| --- | --- |
-| 原选课核心、学生查询、Kai 持久化 | Debug 均通过 |
-| 教师与管理员 | 483 checks，0 failures |
-| 选课学分溢出回归 | 10 checks 通过 |
-| 原跨模块选退课验收 | 574 checks，9 场景通过 |
-| 选退课存储验收 | 315 checks，7 场景通过 |
-| 管理员持久化 | 89 checks，0 failures |
-| 三端共享持久化 | 26 checks 通过 |
+若程序在其他位置，传入 `-BinaryDirectory <包含 exe 和 libsodium.dll 的目录>`。修改程序后重新构建前先停止服务器，否则 Windows 可能因 exe 正在使用而拒绝链接。
 
-## 当前边界与待确认
+真实账号不使用演示脚本。先准备已有数据文件，再使用 `password_setup` 隐藏输入设置密码；操作该文件时停止使用它的服务器。完整运行入口为：
 
-启用官方动态 libsodium 后，现在可构建真实密码校验服务和本机 `password_setup` 工具。
-本机密码设置作为暂行方案，最终账号初始化和重置办法仍待讨论，后续可以更换。
-编译、使用步骤及失败处理见 [本机密码设置说明](documentation/local_password_setup.md)。
+```powershell
+.\build\integration\Debug\http_team4_web_server.exe --state data\state.json --port 8080 --web-root web
+```
 
-公共会话与本人改密实现见 [公共 HTTP 接入说明](documentation/session_integration.md)。
-打开 `COURSE_REGISTRATION_WITH_SESSION` 和 libsodium 后，可构建统一登录、当前身份、退出和本人改密 API，
-并使用 `run_session_acceptance.ps1` 验证。`session.hpp` 位于 `header_files`，命名空间为 `course_registration`。
-学生、教师、管理员页面和业务路由尚未在此分支完成共同接入，本轮没有合并其他成员分支。
+服务器不会自行创建缺失的数据文件。默认只监听 `127.0.0.1`。浏览器地址必须和 `--allowed-origin` 一致；不指定时采用 `http://127.0.0.1:<port>`。本轮验证本机 HTTP 演示，不代表已完成公网 HTTPS 部署。
 
-原班教师停用后，管理员能否继续改该班时间和容量，用户于 11 月 19 日选择继续待讨论。候选版本保留当前允许行为及已有检查，不将其记录为已确认政策；新建班或改派给停用教师仍拒绝。内部数字 ID 跨角色唯一、课程归档/停用、管理员账号维护页面均未在此次整合中扩展。
+## 当前验证结果
 
-业务采用单进程共享状态。公共 HTTP 入口已提供共同加锁，组员路由仍须按说明接入同一运行对象，并完成三端浏览器流程及整合后的并发回归。本阶段不代表性能或断电耐久性验收。运行数据、临时快照、备份、exe 与 build 目录不进入提交。
+| 配置 | Debug | Release |
+|---|---|---|
+| 默认构建 | 16 项通过 | 14 项通过，2 项跳过 |
+| libsodium + 公共会话 | 22 项通过 | 20 项通过，2 项跳过 |
 
-接口与运行细节见 [选退课接入](documentation/registration_storage_integration.md)、[管理员接入](documentation/admin_persistence_integration.md) 和 [共享存储](documentation/persistence_integration_guide.md)。
+两项旧测试使用 `assert`，Release 下检查会被编译掉，因此明确标为 Skipped，由 Debug 实际执行，不计入 Release 通过数。
+
+三端 HTTP 联动 207 项、学生 HTTP 487 项、公共会话 389 项、密码服务 67 项、选退课存储 594 项（10 个场景）均通过。新增页面脚本回归 33 项，另有原文本转义回归 18 项。详细覆盖与浏览器检查边界见 [整合验收记录](documentation/integration_acceptance_20261202.md)。
+
+## 共享数据与已确认规则
+
+- 写操作在同一业务锁内重新核对身份，先在副本执行业务，保存成功后再发布；人数、余量与课表从有效选课记录派生。
+- 同一课程重复选择、时间冲突、学分超限、满班和选课时段限制由后端检查；页面显示当前已选学分和上限。
+- 教师停用保存成功后，后续新选课请求立即受限：列表隐藏其班级，直接提交班号也拒绝；已有记录和课表保留，仍可按原规则退课。
+- 管理员可以继续维护停用教师原班的时间和容量，人数与冲突检查保留；维护不会恢复选课资格，改派给启用教师后才恢复。
+- 新密码至少 8 个可见 ASCII 字符，必须含大写、小写和数字，可用半角符号，不允许中文或空白。本人改密保存成功后撤销该账号全部旧会话。
+
+首次登录强制改密、管理员在线重置他人密码和管理员账号维护页面仍不在本轮范围。正式项目三份 PROJECT 记录继续按人工确认流程更新。
+
+## 资料
+
+- [18 分钟汇报草稿与操作演示](documentation/presentation_plan_20261202.md)
+- [教师与管理员接口](documentation/http_teacher_admin.md)
+- [密码与构建说明](documentation/account_onboarding_and_libsodium_build.md)
+- [第三方依赖与许可证](third_party/README.md)
+
+`header_files/` 和 `source_code/` 放 C++ 接口与实现；`automated_tests/` 放自动化测试；`web/` 放三端页面；`documentation/` 保留接口、验收和阶段资料。真实状态、密码、会话和构建产物不得提交。

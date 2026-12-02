@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>团队选课系统 · 登录</title>
+  <link rel="stylesheet" href="shared/app.css">
+</head>
+<body>
+  <div class="topbar">
+    <strong>团队选课系统</strong>
+    <span class="hint">学生 · 教师 · 管理员</span>
+  </div>
+  <main class="panel" style="max-width: 380px; margin: 48px auto;">
+    <h2>登录</h2>
+    <p class="hint">
+      请输入账号和密码，系统会根据你的身份进入对应页面。
+    </p>
+    <form id="login-form" autocomplete="on">
+      <label class="field">账号
+        <input id="account" name="account" autocomplete="username" required>
+      </label>
+      <label class="field">密码
+        <input id="password" name="password" type="password"
+               autocomplete="current-password" required>
+      </label>
+      <div class="form-actions">
+        <button type="submit">登录</button>
+      </div>
+    </form>
+    <p id="login-error" class="hint" style="color: #b3261e;"></p>
+  </main>
+  <div id="toast" class="toast"></div>
+  <script src="shared/app.js"></script>
+  <script src="shared/login.js"></script>
+</body>
+</html>

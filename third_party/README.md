@@ -11,7 +11,7 @@
 
 ## 为什么放进仓库而不是要求各自安装
 
-与 libsodium 不同，这两个库都是单头文件、无二进制、无 ABI 问题，仓库里放 1.8 MB 换来"任何机器 clone 下来就能编"，比让三个人各自找路径、各自对版本更省事。libsodium 仍是外部官方动态包，理由见 `../documentation/local_password_setup.md`。
+与 libsodium 不同，这两个库都是单头文件、无二进制、无 ABI 问题，仓库里放 1.8 MB 换来"任何机器 clone 下来就能编"，比让三个人各自找路径、各自对版本更省事。libsodium 仍是外部官方动态包，理由见 `documentation/account_onboarding_and_libsodium_build.md`。
 
 ## 使用方式
 

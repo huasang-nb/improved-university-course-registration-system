@@ -71,6 +71,13 @@ target_link_libraries(student_query_and_timetable_tests
     PRIVATE student_query_and_timetable_services)
 add_test(NAME student_query_and_timetable COMMAND student_query_and_timetable_tests)
 
+# 这两套检查是用 assert 写的，Release（NDEBUG）下断言会被编译器整段去掉。
+# 为了不把“什么都没检查”算成通过，两套测试在 NDEBUG 下打印说明并返回 77；
+# 这里无条件登记 77 = Skipped。它必须在两套测试都 add_test 之后设置，
+# 而且不能放进任何选项块：不管有没有开公共会话，Release 都会返回 77。
+set_tests_properties(course_registration_business_rules student_query_and_timetable
+                     PROPERTIES SKIP_RETURN_CODE 77)
+
 if (MSVC)
     target_compile_options(student_query_and_timetable_services PRIVATE /W4)
 else()
@@ -215,6 +222,77 @@ target_link_libraries(student_flow_demonstration PRIVATE student_interface)
 # Zhang Yikai：学生端 HTTP 服务（cpp-httplib + JSON 接口 + 静态页面）。
 # 认证统一使用公共 SessionRuntime，因此目标在 COURSE_REGISTRATION_WITH_SESSION
 # 打开时定义（见文件末尾）；关闭会话时不构建这个服务器，避免退回自建会话。
+
+# ---------------------------------------------------------------------------
+# [Zhu Ziliang 追加] 第 4 周（11/23-11/29）失败路径验收测试：
+# 容量调整、既有选课记录、重复账号、无效时段、越权访问。
+# 每个被拒操作同时断言返回码、可读消息，以及操作前后 SystemContext 快照一致。
+# ---------------------------------------------------------------------------
+add_executable(admin_failure_acceptance_tests
+    automated_tests/admin_failure_acceptance_tests.cpp)
+target_link_libraries(admin_failure_acceptance_tests
+    PRIVATE teacher_and_administration_services)
+add_test(NAME admin_failure_acceptance COMMAND admin_failure_acceptance_tests)
+if (MSVC)
+    target_compile_options(admin_failure_acceptance_tests PRIVATE /W4)
+else()
+    target_compile_options(admin_failure_acceptance_tests PRIVATE -Wall -Wextra)
+endif()
+
+# ---------------------------------------------------------------------------
+# [Zhu Ziliang 追加] 第 5 周：教师 / 管理员 HTTP 接口（cpp-httplib + nlohmann/json）。
+#
+#   http_teacher_admin_handlers：与框架无关的请求分发，可直接单测；
+#   http_teacher_admin_routes  ：cpp-httplib 适配层，交给公共骨架注册；
+#   http_teacher_admin_tests   ：直接调 dispatch()，验证 401/403/400/409/CSRF/落盘。
+#
+# httplib 需要 Windows 10 SDK；MinGW GCC 8 的头文件过旧，routes 目标只在 Windows +
+# MSVC 下构建。handler 测试用 MSVC 构建（依赖持久化的 <filesystem>）。
+# ---------------------------------------------------------------------------
+add_library(http_teacher_admin_handlers
+    source_code/http_teacher_admin_handlers.cpp)
+target_link_libraries(http_teacher_admin_handlers
+    PUBLIC teacher_and_administration_services persistent_administration_service)
+target_include_directories(http_teacher_admin_handlers
+    PUBLIC header_files)
+target_include_directories(http_teacher_admin_handlers
+    SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann)
+
+add_executable(http_teacher_admin_tests
+    automated_tests/http_teacher_admin_tests.cpp)
+target_link_libraries(http_teacher_admin_tests
+    PRIVATE http_teacher_admin_handlers)
+add_test(NAME http_teacher_admin COMMAND http_teacher_admin_tests)
+
+if (WIN32)
+    add_library(http_teacher_admin_routes
+        source_code/http_teacher_admin_routes.cpp)
+    target_link_libraries(http_teacher_admin_routes
+        PUBLIC http_teacher_admin_handlers ws2_32)
+    target_include_directories(http_teacher_admin_routes
+        PUBLIC header_files)
+    target_include_directories(http_teacher_admin_routes
+        SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/httplib)
+
+    # 本地验证用：把接口和 web/ 页面挂到一个真实服务器上，身份由命令行指定。
+    # 不含登录与会话，仅监听 127.0.0.1，供联调与页面走查；产品入口仍由组长提供。
+    add_executable(http_teacher_admin_dev_server
+        source_code/http_teacher_admin_dev_server.cpp)
+    target_link_libraries(http_teacher_admin_dev_server
+        PRIVATE http_teacher_admin_routes ws2_32)
+
+endif()
+
+if (MSVC)
+    target_compile_options(http_teacher_admin_handlers PRIVATE /W4)
+    target_compile_options(http_teacher_admin_tests PRIVATE /W4)
+    if (WIN32)
+        target_compile_options(http_teacher_admin_routes PRIVATE /W4)
+    endif()
+else()
+    target_compile_options(http_teacher_admin_handlers PRIVATE -Wall -Wextra)
+    target_compile_options(http_teacher_admin_tests PRIVATE -Wall -Wextra)
+endif()
 
 # ---------------------------------------------------------------------------
 # [Zhu Ziliang 追加] 可选依赖：libsodium（Argon2id 密码哈希），默认关闭。
@@ -444,8 +522,41 @@ if (COURSE_REGISTRATION_WITH_SESSION)
     add_test(NAME student_http_routes COMMAND student_http_routes_tests)
     set_tests_properties(student_http_routes PROPERTIES TIMEOUT 60)
 
-    # 将来合入 Zhu 的适配器后，让它使用同一个公共实现，而不是另建会话对象。
-    if (TARGET http_teacher_admin_session_routes)
-        target_link_libraries(http_teacher_admin_session_routes PUBLIC session_service)
-    endif()
+    # 教师 / 管理员路由的正式适配器：身份与锁都来自 session_service，
+    # 不另建会话表；统一认证路由仍由 runtime.register_auth_routes() 注册。
+    add_library(http_teacher_admin_session_routes
+        source_code/http_teacher_admin_session_routes.cpp)
+    target_link_libraries(http_teacher_admin_session_routes
+        PUBLIC http_teacher_admin_routes session_service ws2_32)
+    target_compile_options(http_teacher_admin_session_routes PRIVATE /W4)
+
+    # 三端验证服务器：同一个进程、同一个 SessionRuntime、同一个 SystemContext。
+    add_executable(http_team4_web_server source_code/http_team4_web_server.cpp)
+    target_link_libraries(http_team4_web_server
+        PRIVATE http_teacher_admin_session_routes student_http_routes)
+    course_registration_link_sodium(http_team4_web_server)
+
+    # 正式会话 + 教师/管理员路由的端到端测试：真实本机 HTTP 连接，
+    # 覆盖 401/403/CSRF/成功落盘/业务拒绝/保存失败/改密流程。
+    add_executable(http_team4_integration_tests
+        automated_tests/http_team4_integration_tests.cpp)
+    target_link_libraries(http_team4_integration_tests
+        PRIVATE http_teacher_admin_session_routes session_service student_http_routes)
+    course_registration_link_sodium(http_team4_integration_tests)
+    add_test(NAME http_team4_integration COMMAND http_team4_integration_tests)
+    set_tests_properties(http_team4_integration PROPERTIES TIMEOUT 120)
+
+endif()
+
+# 前端纯文本函数的回归测试：不需要浏览器，检查教室名转义与改密弹窗模板。
+# 教室名由管理员自由填写，原样进入 innerHTML 会变成标签，这条测试守住转义契约。
+# 没装 Node.js 时直接跳过，不让它变成构建失败的来源。
+find_program(COURSE_REGISTRATION_NODE_EXECUTABLE node)
+if (COURSE_REGISTRATION_NODE_EXECUTABLE)
+    add_test(NAME web_text_regression
+             COMMAND ${COURSE_REGISTRATION_NODE_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/web/tests/app_text_test.js)
+    add_test(NAME web_shared_navigation
+             COMMAND ${COURSE_REGISTRATION_NODE_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/web/tests/shared_navigation_test.js)
 endif()

@@ -216,12 +216,17 @@ async function search() {
 
 async function loadMe() {
   const me = await request('/api/auth/me');
+  if (me.user.role !== 'Student') {
+    window.location.replace(me.user.role === 'Teacher' ? '/teacher.html' : '/admin.html');
+    return false;
+  }
   csrfToken = me.csrf_token;
   $('who').textContent = me.user.account_number + '（' + me.user.role + '）';
   loggedIn = true;
   sessionExpired = false;
   $('login-view').classList.add('hidden');
   $('app-view').classList.remove('hidden');
+  return true;
 }
 
 async function refreshAll() {
@@ -250,6 +255,10 @@ function showLogin(notice) {
   $('password-message').textContent = '';
   $('login-error').textContent = '';
   $('login-notice').textContent = notice || '';
+  // 整合后只使用公共登录入口，避免三个页面各维护一套登录流程。
+  const reason = notice && notice.includes('密码修改成功') ? '?notice=password' :
+    notice ? '?notice=expired' : '';
+  window.location.replace('/login.html' + reason);
 }
 
 async function login() {
@@ -272,7 +281,9 @@ async function login() {
     // 页面会一直停在“登录已失效”。密码错误时不会走到这里。
     sessionExpired = false;
     $('password').value = '';
-    await loadMe();
+    if (!await loadMe()) {
+      return;
+    }
     await search();
     await refreshAll();
   } catch (error) {
@@ -373,10 +384,13 @@ $('keyword').addEventListener('keydown', (event) => {
   }
 });
 
-// 页面加载时先问服务器当前会话；已登录则直接进入。
-request('/api/auth/me').then(loadMe).then(async () => {
+// 只读取一次当前身份。其他角色跳转后不再请求学生数据。
+loadMe().then(async (isStudent) => {
+  if (!isStudent) {
+    return;
+  }
   await search();
   await refreshAll();
 }).catch(() => {
-  $('login-view').classList.remove('hidden');
+  showLogin('');
 });
