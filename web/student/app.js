@@ -243,6 +243,18 @@ async function refreshAll() {
   }
 }
 
+// 手动刷新时也要重新读取课程列表，才能看到其他学生选退课后的最新余量。
+// 这里清除旧操作提示；选退课后的自动刷新仍保留刚返回的成功或失败原因。
+async function refreshPage() {
+  clearMessage();
+  await refreshAll();
+  if (sessionExpired) {
+    return;
+  }
+  // loadCourses 会使用输入框中的关键词，不会把当前搜索条件清空。
+  await loadCourses(false);
+}
+
 function showLogin(notice) {
   csrfToken = '';
   loggedIn = false;
@@ -376,7 +388,7 @@ async function changePassword() {
 $('login-button').addEventListener('click', login);
 $('logout-button').addEventListener('click', logout);
 $('search-button').addEventListener('click', search);
-$('refresh-button').addEventListener('click', refreshAll);
+$('refresh-button').addEventListener('click', refreshPage);
 $('change-password-button').addEventListener('click', changePassword);
 $('keyword').addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {

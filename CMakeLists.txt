@@ -559,4 +559,7 @@ if (COURSE_REGISTRATION_NODE_EXECUTABLE)
     add_test(NAME web_shared_navigation
              COMMAND ${COURSE_REGISTRATION_NODE_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/web/tests/shared_navigation_test.js)
+    add_test(NAME web_student_refresh
+             COMMAND ${COURSE_REGISTRATION_NODE_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/web/tests/student_refresh_test.js)
 endif()
